@@ -54,6 +54,9 @@ CONFIG_FILE = PROJECT_DIR / "config.toml"
 PROJECTS_FILE = PROJECT_DIR / "projects.toml"
 TEMPLATES_DIR = PROJECT_DIR / "templates"
 PROJECT_CONTEXT_DIR = PROJECT_DIR / "project_context"  # git-ignored; files named in projects.toml context
+# Claude: thinking (on by default on newer models) counts toward max_tokens.
+# Non-streaming SDK requests above ~16k risk the HTTP timeout.
+CLAUDE_MAX_TOKENS = 16000
 PROMPTS_DIR = PROJECT_DIR / "prompts"  # internal prompts (not note templates)
 IDENTIFY_PROMPT_FILE = PROMPTS_DIR / "identify_project.md"
 
@@ -436,11 +439,24 @@ def call_ai(system_prompt: str, user_message: str, config: Config) -> str:
         client = anthropic.Anthropic(api_key=config.api_key)
         message = client.messages.create(
             model=config.model,
-            max_tokens=4096,
+            max_tokens=CLAUDE_MAX_TOKENS,
             system=system_prompt,
             messages=[{"role": "user", "content": user_message}],
         )
-        return message.content[0].text.strip()
+        if message.stop_reason == "max_tokens":
+            log.warning(
+                f"  Claude output was truncated at max_tokens = {CLAUDE_MAX_TOKENS} "
+                f"(model: {config.model})"
+            )
+        # Newer models think by default: content may start with thinking blocks.
+        # Join only text blocks.
+        text = "".join(block.text for block in message.content if block.type == "text").strip()
+        if not text:
+            raise RuntimeError(
+                f"Claude returned no text (model: {config.model}, "
+                f"stop_reason: {message.stop_reason})"
+            )
+        return text
 
     elif config.provider == "openai":
         from openai import OpenAI
