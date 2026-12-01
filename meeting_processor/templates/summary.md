@@ -34,7 +34,7 @@ extra_tags:
 <1 short paragraph: why this meeting happened and what problem it addressed>
 
 ## Key Discussion Points
-- <one bullet per major topic, one to two lines each>
+- <one bullet per major topic, one to two lines each for a standard point. for topics that have been discussed extensively, you can use subbullets and more line.>
 
 ## Decisions
 - <explicit decisions made — if none, write "None recorded">
