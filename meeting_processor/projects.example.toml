@@ -20,27 +20,40 @@ default_tags = ["meeting", "transcript"]
 #              name spellings, terms, goals. Example:
 #                context = ["halvorsen_context.md"]
 #              Several projects may share a file; a project may list several files.
+#   description = optional short text (one or a few sentences) that helps the AI
+#              recognise the project even when its name is never spoken. Good
+#              descriptions name typical topics, systems, products and people, and
+#              say how the project differs from overlapping ones (e.g. internal
+#              meetings vs. meetings about your own company's offering).
+#              Use """...""" for several lines. If present, it must not be empty.
 
 # ── A client ──────────────────────────────────────────
 [projects.Halvorsen]
-wikilink = "Halvorsen MOC"
-tags     = ["halvorsen"]
+wikilink    = "Halvorsen MOC"
+tags        = ["halvorsen"]
+description = "Halvorsen group (client): master data, data quality, reporting. People: Jane Doe, Erik Lund."
 
 # A sub-project at that client: same MOC, one extra tag
 [projects.Atlas]
-wikilink = "Halvorsen MOC"
-tags     = ["halvorsen", "atlas"]
+wikilink    = "Halvorsen MOC"
+tags        = ["halvorsen", "atlas"]
+description = """
+Rollout of the Atlas platform at Halvorsen: migration waves, cutover, \
+interfaces, go-live planning. Use this instead of Halvorsen when Atlas is the topic.
+"""
 
 # ── A client programme with partner companies ─────────
 # Each company name is its own key, so the AI can match whichever one is
 # mentioned; all of them file into the same MOC with the same tags.
 [projects."Medivia Health"]
-wikilink = "Medivia MOC"
-tags     = ["medivia", "clarion", "vantix"]
+wikilink    = "Medivia MOC"
+tags        = ["medivia", "clarion", "vantix"]
+description = "Medivia Health programme (client): patient portal, clinical workflows, steering committee."
 
 [projects.Clarion]
-wikilink = "Medivia MOC"
-tags     = ["medivia", "clarion", "vantix"]
+wikilink    = "Medivia MOC"
+tags        = ["medivia", "clarion", "vantix"]
+description = "Clarion, implementation partner in the Medivia programme: integration and testing."
 
 [projects.Vantix]
 wikilink = "Medivia MOC"
@@ -48,10 +61,12 @@ tags     = ["medivia", "clarion", "vantix"]
 
 # ── Your own company ──────────────────────────────────
 [projects.Northbridge]
-wikilink = "Northbridge Consulting MOC"
-tags     = ["northbridge"]
+wikilink    = "Northbridge Consulting MOC"
+tags        = ["northbridge"]
+description = "Northbridge's own offering and sales: proposals, pre-sales, marketing, partner talks."
 
 # Internal team meetings (no client): filed under your company's MOC
 [projects.Internal]
-wikilink = "Northbridge Consulting MOC"
-tags     = ["internal"]
+wikilink    = "Northbridge Consulting MOC"
+tags        = ["internal"]
+description = "Northbridge-internal meetings without client participants: staffing, recruiting, team rituals."

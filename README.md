@@ -132,13 +132,13 @@ Leave out meeting history and past decisions — the AI is told the context is b
 - "Second plant" = plant Bergen, go-live August 2026
 ```
 
-**How it works** — as soon as at least one project has `context`, every meeting is processed in two AI calls:
-1. **Project identification** — a short call sends the transcript with the project list (`prompts/identify_project.md`) and asks which project it belongs to. The log shows the answer: `Project identified: Halvorsen (context: halvorsen_context.md, 4,213 chars)`, or `(no context)` for a project without context files and for `Unknown`.
+**How it works** — as soon as at least one project has `context` or a `description`, every meeting is processed in two AI calls:
+1. **Project identification** — a short call sends the transcript with the project list — each project with its `description`, if it has one — (`prompts/identify_project.md`) and asks which project it belongs to. The AI picks a project when the transcript clearly points to it (people, systems or topics from its description), even if the client name is never mentioned, and answers `Unknown` only if nothing fits. The log shows the AI's raw answer and the result: `Classifier raw answer: 'Halvorsen'`, then `Project identified: Halvorsen (context: halvorsen_context.md, 4,213 chars)`, or `(no context)` for a project without context files and for `Unknown`.
 2. **Note** — the normal call with the note template; if the identified project has context files, their text is sent along with the transcript, clearly marked as background.
 
 The identified project is the one that counts: it decides the note's `MOC:` link and project tags, so a note is never filed under one project but written with another project's background. If the note call names a different project, the log says `Note call answered project '…' — using identified project '…'`.
 
-**Cost** — the transcript is sent twice, so each meeting costs roughly one extra transcript's worth of input tokens and takes about 5–15 seconds longer. Without any `context` in `projects.toml` there is only one call, exactly as before.
+**Cost** — the transcript is sent twice, so each meeting costs roughly one extra transcript's worth of input tokens and takes about 5–15 seconds longer. Without any `context` or `description` in `projects.toml` there is only one call, exactly as before.
 
 ---
 
@@ -244,6 +244,29 @@ The AI picks the project name from these keys based on the transcript content (`
 - `wikilink` is **not** checked against your vault. A typo gives a broken (greyed-out) link — fix the name in `projects.toml`.
 
 The AI also generates 2–4 additional content-specific tags automatically. Project tags, `default_tags`, the template name and the AI tags are merged and deduplicated before writing to Obsidian.
+
+**Project descriptions (optional)** — by default the AI only sees the bare project names, so a meeting that never mentions the client by name ends up as `Unknown`. A short `description` lets it recognise the project from what is discussed:
+```toml
+[projects.Atlas]
+wikilink    = "Halvorsen MOC"
+tags        = ["halvorsen", "atlas"]
+description = "Rollout of the Atlas platform at Halvorsen: migration waves, cutover, interfaces. People: Jane Doe, Erik Lund."
+
+[projects.Internal]
+wikilink    = "Northbridge Consulting MOC"
+tags        = ["internal"]
+description = """
+Northbridge-internal meetings without client participants: \
+staffing, recruiting, team rituals.
+"""
+```
+A good description is one or a few sentences with what actually comes up in that project's meetings:
+- typical topics and the phase the project is in
+- systems, products and platforms (often named more often than the client)
+- people who regularly attend (client side and your side)
+- how it differs from overlapping projects (e.g. `Internal` vs. your own company's sales meetings, a sub-project vs. its parent)
+
+`description` is optional; if present it must not be empty. Multi-line descriptions (`"""…"""`) are joined into one line for the AI. As soon as any project has a `description` (or `context`), project identification runs as a separate AI call before the note — see [Project Context → How it works](#project-context).
 
 **Project context (optional)** — a project can list Markdown files with background knowledge (`context = ["halvorsen_context.md"]`) that are sent to the AI with that project's meetings. See [Project Context](#project-context).
 
@@ -364,8 +387,9 @@ All logs are written relative to the script location in `logs/`:
 | `Config error: project_context/ not found` | A project has `context` but the folder doesn't exist — create `meeting_processor/project_context/` next to `projects.toml` |
 | `Config error: [projects.…] context file '…' is empty` | Write some content into the file, or remove it from `context` |
 | `Config error: [projects.…] context file '…' is not valid UTF-8` | Re-save the file as UTF-8 in your editor |
-| `Config error: prompts/identify_project.md …` | The project identification prompt is missing or lost its `{PROJECT_NAMES}` marker — restore it with `git checkout -- prompts/identify_project.md` |
-| Wrong project identified / wrong `MOC` with context configured | The log line `Project identified: …` shows the identification call's answer (it decides the MOC, not the note call). `Classifier answer '…' matches no project` means the AI answered a name that isn't in `projects.toml`. Make the project key closer to how the project is named in meetings |
+| `Config error: projects.toml: [projects.…] description must be a non-empty string` | Write a description in quotes (`description = "…"`) or remove the line |
+| `Config error: prompts/identify_project.md …` | The project identification prompt is missing or lost its `{PROJECT_LIST}` marker — restore it with `git checkout -- prompts/identify_project.md` |
+| Wrong project identified / wrong `MOC` with context or descriptions configured | `Classifier raw answer: '…'` shows exactly what the AI answered, `Project identified: …` what the script made of it (it decides the MOC, not the note call). `Classifier answer '…' matches no project` means the AI answered a name that isn't in `projects.toml`. Sharpen the project's `description` (systems, people, topics; delimitation from similar projects) or make the project key closer to how the project is named in meetings |
 | AI call fails with 401 / invalid API key | The key in the selected provider's section of `config.toml` is wrong or was rotated |
 | Bedrock: `AccessDeniedException` / `UnrecognizedClientException` mentioning the API key or token | The Bedrock API key in `[bedrock] api_key` is wrong, deleted or **expired** — create a new one (see [AWS Bedrock (EU-only)](#aws-bedrock-eu-only), step 3). The file is not marked as processed, so it is retried on the next run |
 | Bedrock: `AccessDeniedException … don't have access to the model` | The model isn't enabled for your account yet — open it in the Bedrock model catalog (Anthropic: submit the one-time use-case form) and check that the console region is Frankfurt |
@@ -378,7 +402,7 @@ All logs are written relative to the script location in `logs/`:
 | `ModuleNotFoundError` | Confirm the venv is activated; re-run `pip install -r requirements.txt` |
 | Obsidian write fails (401) | `[obsidian] api_key` in `config.toml` is wrong — copy it again from Obsidian → Settings → Local REST API |
 | Obsidian write fails (404) | `[obsidian] folder` in `config.toml` does not exist in your vault — create it first |
-| `MOC` is empty (`MOC: ""`) | The AI answered `Unknown` or a name that isn't in `projects.toml` — the log line `Project unresolved: '…'` shows its answer (with project context configured: the `Project identified: …` line). The project name in `projects.toml` must loosely match how the project is mentioned in the transcript; adjust the key name or add the project |
+| `MOC` is empty (`MOC: ""`) | The AI answered `Unknown` or a name that isn't in `projects.toml` — the log line `Project unresolved: '…'` shows its answer (with project context or descriptions configured: the `Classifier raw answer: …` and `Project identified: …` lines). Without a `description`, the project name in `projects.toml` must loosely match how the project is mentioned in the transcript; add a `description`, adjust the key name or add the project |
 | `MOC` link is greyed out / "create note" in Obsidian | The `wikilink` in `projects.toml` doesn't match an existing note exactly (it is not checked against the vault) — fix the spelling |
 | Wrong or missing title | Check `logs/meeting_processor.log` for the extracted H1 value; the AI may have omitted the heading |
 | Date is today instead of meeting date | The file has no date metadata (MacWhisper bare-array JSON, all `.vtt`/`.srt`/`.txt`) and no `YYYY-MM-DD` in its filename, so the file modification time was used — put the date in the filename |

@@ -1,76 +1,75 @@
-# Feature: Project descriptions to guide the AI's project choice
+# Feature: Project descriptions for the project classifier
 
-Status: draft
+Status: done
 
-Planned against: commit `1fc581b`
-Depends on: `08-project-context` — implement 08 first, then revise this plan (see "Revision needed after 08"). (`04-moc-property` is done.)
-
-## Revision needed after 08
-`08-project-context` adds a separate classification call (`identify_project()`, prompt in `prompts/identify_project.md`) that decides the project — and with it `MOC:` and tags — **whenever any project has a `context` file**. That changes this plan:
-- The descriptions belong in the classifier prompt (`identify_project.md`, rendered via 08's `_project_names()` helper or a new `{PROJECT_LIST}` placeholder there), not in the note templates. Open question 1 below (placeholder in `templates/*.md`) then mostly disappears — no template change, `TEMPLATE_MARKERS` untouched.
-- New open question: the classifier only runs when some project has context. Should it also run when any project has a `description` (recommended: yes — "run the classifier if any project has context or a description"), or should descriptions additionally go into the templates for the no-classifier case?
-- Re-check `_load_projects()`, `build_messages()` and the `Content` dataclass against the code after 08 before finalizing the steps.
+Planned against: commit `c128c4e`
+Depends on: none (`08-project-context` is done — this plan builds on its classification call). Interacts with `07-watch-folder-config`: the classifier must stay inside `process_meeting()` so `--dry-run` never triggers it.
 
 ## Resume here
-This plan is a **draft**: resolve the open questions in a short planning session (`/plan-feature` or Plan Mode, referring to this file), set Status to `ready`, then:
 1. Start a fresh Claude Code session and run `/implement-step 05-project-descriptions`. It implements the first unchecked step below and stops.
 2. Test that step as described in "How to test", then `git commit`.
 3. Repeat until all steps are ticked; the last step sets Status to `done`.
 
-Before step 1: check `git diff 1fc581b -- meeting_processor/` and make sure "Approach" still matches the code (especially if 04 was implemented in the meantime). If it doesn't, update this plan before implementing.
+Before step 1: if the code has changed since the planning commit (`git diff c128c4e -- meeting_processor/src`), check that "Approach" still matches the code. If it doesn't, update this plan before implementing.
 
 ## Goal
-Today the AI picks the project from a bare comma-separated list of names (`Halvorsen, Atlas, Blackwyse, Medivia, Clarion, Vantix, Internal, Unknown`) injected via `{PROJECT_NAMES}` into one frontmatter line of each template. It has no idea what "Internal" or "Atlas" means, so overlapping choices (Blackwyse vs Internal, Halvorsen-only meetings vs Internal) are picked inconsistently. With an optional `description` per project in `projects.toml`, the AI gets a short explanation of each project and picks the same project for the same kind of meeting.
+The classification call (`identify_project()`, plan 08) today sees only bare project names (`Halvorsen, Atlas, Blackwyse, Internal, Unknown`) and is told "Do not guess". A meeting that never says the client's name but talks about the client's systems (e.g. the "Atlas platform") therefore ends up as `Unknown` → empty `MOC:`, no project tags, no project context. Claude follows "Do not guess" strictly; Gemini guesses — so results also differ by provider. Afterwards every project can carry a short `description` (typical topics, systems, people) that the classifier sees, the classifier assigns a project whenever the transcript contains clear indications from that description, and its raw answer is logged so a classification can be traced.
 
 ## Out of scope
-- Deterministic (non-AI) project detection, e.g. keyword rules, participant lists or filename hints.
-- Changing how a chosen project is resolved to `MOC:` and tags (that's `04-moc-property`).
-- Merging or removing projects (e.g. dropping Internal) — data decision for the user, not code.
-- Template-specific project lists.
+- Deterministic (non-AI) project detection: keyword rules, participant lists, filename hints.
+- Giving the classifier the project context files (too large, grows with every project).
+- Changing the note templates (`templates/*.md`) or `TEMPLATE_MARKERS` — `{PROJECT_NAMES}` stays as is there; when the classifier runs it overrides the note call's `project:` answer anyway (plan 08).
+- A reason/explanation line in the classifier answer (decided: log the raw answer only).
+- Changing how a chosen project is resolved to `MOC:` and tags.
+- Merging or removing projects (e.g. Internal vs Blackwyse overlap) — a data decision for the user, addressed through the descriptions.
+- Real client names in tracked files (this plan, `projects.example.toml`, README) — use the made-up projects.
 
 ## Approach
-(Preliminary — confirm in the open questions.)
-
-`projects.toml` gets an optional `description` per project:
+**`projects.toml` / `projects.example.toml`** — optional `description` per project (string; TOML `"""…"""` for multiple lines is fine):
 ```toml
+[projects.Halvorsen]
+wikilink    = "Halvorsen MOC"
+tags        = ["halvorsen", "atlas"]
+context     = ["halvorsen.md"]
+description = "Halvorsen group: Atlas platform rollout, master data, data quality. People: Jane Doe, Erik Lund."
+
 [projects.Internal]
 wikilink    = "Blackwyse MOC"
 tags        = ["internal"]
-description = "Blackwyse-internal meetings without client participants"
+description = "Blackwyse-internal meetings without client participants (staffing, recruiting, internal initiatives)."
 ```
+`projects.example.toml` gets descriptions for its made-up projects plus a comment explaining what a good description contains.
 
-`processor.py`:
-- `_load_projects()` accepts an optional `description` (non-empty string if present).
-- `build_messages()` renders a project list including descriptions, e.g.
-  ```
-  - Halvorsen: Halvorsen group projects, client meetings with Halvorsen employees
-  - Internal: Blackwyse-internal meetings without client participants
-  - Unknown: none of the above
-  ```
-  and injects it into the template via a new placeholder (see open question 1).
+**`processor.py`:**
+- `_load_projects()` — accept optional `description`; if present it must be a non-empty string, else `ConfigError` (one line, like the other fields).
+- New helper `_project_list(content) -> str` — renders one line per project, `- <Name>: <description>` or `- <Name>` without description, plus a final `- Unknown: none of the above` (`RESERVED_PROJECT`). Multi-line descriptions: collapse whitespace to single spaces so each project stays one line.
+- `prompts/identify_project.md` — replace `{PROJECT_NAMES}` with a new `{PROJECT_LIST}` placeholder (rendered by `_project_list`). Reword the strictness: choose the project whose description matches when the transcript contains clear indications (names, systems, topics from its description, even if the client name itself never appears); answer `Unknown` only if no project fits. Answer format unchanged: exactly one name on the first line, nothing else.
+- `load_content()` — the `identify_project.md` marker check changes from `{PROJECT_NAMES}` to `{PROJECT_LIST}` (error message accordingly).
+- `identify_project()` — render via `_project_list`; log the raw response at INFO before parsing, truncated to 200 chars, e.g. `Classifier raw answer: 'Halvorsen'` (use `!r` so whitespace/markdown is visible). Parsing (first non-empty line, strip, `_lookup_project`) unchanged.
+- `process_meeting()` — run the classifier when **any project has context or a description** (today: context only). Keep it inside `process_meeting()`. Without either, behaviour is unchanged: a single AI call. A small helper or `Content` property (e.g. `classifier_enabled`) is fine; decide during implementation.
 
-Templates (`templates/summary.md`, `templates/mom.md`): add the project list in a short instruction block outside the frontmatter, e.g. "Choose `project` from this list: {PROJECT_LIST}". Both templates must change in sync.
-
-LLM output contract: the AI still answers in `project: "<name>"` with a key from `projects.toml`; only the guidance changes. If a new placeholder becomes mandatory, add it to `TEMPLATE_MARKERS`.
+**LLM output contract:** unchanged. Note templates, `project:` / `extra_tags:` regexes and `TEMPLATE_MARKERS` are not touched.
 
 ## Steps
-(Preliminary — finalize once the open questions are resolved.)
-- [ ] 1. Add `description` to `projects.toml` for each project (user writes the texts) and accept it in `_load_projects()`. Not used yet.
-- [ ] 2. Render the project list with descriptions in `build_messages()` and inject it via the chosen placeholder; update both templates.
-- [ ] 3. Update README (projects section: what a good description looks like) and CLAUDE.md.
+- [x] 1. Accept and validate optional `description` in `_load_projects()`; add descriptions + explanatory comment to `projects.example.toml`. Not used anywhere yet. (Afterwards the user writes real descriptions into the git-ignored `projects.toml`.)
+- [x] 2. Add `_project_list()`; switch `prompts/identify_project.md` to `{PROJECT_LIST}` with the reworded strictness; update the marker check in `load_content()`; log the raw classifier answer in `identify_project()`.
+- [x] 3. Run the classifier when any project has context **or** a description (`process_meeting()`), still only inside `process_meeting()`.
+- [x] 4. Update README (projects section: `description` field, what a good description contains — typical topics, systems, people, delimitation from overlapping projects; classifier now also runs with descriptions only) and CLAUDE.md (Architecture: `description`, `_project_list`, `{PROJECT_LIST}`, run condition, raw-answer log). Set Status to `done` and update the plan index.
 
 ## Acceptance criteria
-- A project with a `description` appears with that description in the prompt sent to the AI; one without appears with its name only.
-- Running the same Blackwyse-internal sample several times picks the same project each time.
-- A Halvorsen-only internal meeting is classified as Halvorsen, not Internal (given suitable descriptions).
-- Missing descriptions don't break anything; an empty `description = ""` gives a one-line config error.
+- A project with `description` appears with it in the classifier prompt; a project without appears with its name only; the list ends with `- Unknown: none of the above`.
+- `description = ""` (or a non-string) gives a one-line config error at startup; projects without `description` keep working.
+- `identify_project.md` without `{PROJECT_LIST}` gives a one-line config error.
+- A real transcript that never mentions the client's name but its systems/topics from the description is classified as that project — with Claude **and** with Gemini.
+- A clearly unrelated meeting still yields `Unknown` (`MOC: ""`).
+- No project with context or description → exactly one AI call, as before.
+- Every classifier run logs `Classifier raw answer: '…'`.
 
 ## How to test
-- Log or print the rendered system prompt for one sample and check the project list.
-- Run the Internal, Blackwyse and Halvorsen samples from `04-moc-property` 2–3 times each and compare the chosen project (log line "Project resolved").
+- Step 1: start with an empty `description = ""` → config error; remove it → normal run.
+- Step 2: print the rendered classifier prompt once (e.g. a short Python snippet calling `_project_list(load_content(load_config()))`) and check the list.
+- Steps 2–3: re-run a real transcript from `examples/` (or the MacWhisper export) whose client name is never spoken: remove its line from `logs/meeting_processor_processed.txt`, run `meeting-processor "<file>"` with `provider = "claude"`, then with `provider = "gemini"`. Check the log lines `Classifier raw answer`, `Project identified`, `Project resolved`, and `MOC:` / tags in the Obsidian note.
+- Step 3: temporarily remove all `context` and `description` entries → log shows no `Identifying project` line, one AI call.
 
 ## Open questions
-1. **Placeholder:** keep `{PROJECT_NAMES}` in the frontmatter line (names only) and add a new `{PROJECT_LIST}` placeholder in an instruction block with descriptions (recommended) — or render descriptions directly into `{PROJECT_NAMES}` (no template change, but a long, messy frontmatter hint line)?
-2. **Mandatory?** Should `description` be required for every project, or optional (recommended: optional)?
-3. **Unknown guidance:** should the list include an explicit line for `Unknown` ("none of the above — do not guess")?
-4. **Texts:** the user writes the descriptions for Halvorsen, Atlas, Blackwyse, Medivia, Clarion, Vantix, Internal before step 1.
+- None blocking. The user writes the real descriptions in `projects.toml` after step 1 — most important: the delimitation between overlapping projects (Internal vs Blackwyse) and the system/people names of projects whose client name is rarely spoken.

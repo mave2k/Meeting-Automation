@@ -201,7 +201,7 @@ def _validate_bedrock(section: dict, name: str) -> tuple[str, int]:
 TEMPLATE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 # Every template must keep these, or title injection / project + tag rewriting breaks
 TEMPLATE_MARKERS = ("{TITLE}", "{PROJECT_NAMES}", "project:", "extra_tags:")
-RESERVED_PROJECT = "Unknown"  # appended to {PROJECT_NAMES} by build_messages()
+RESERVED_PROJECT = "Unknown"  # appended by _project_names() / _project_list()
 
 
 @dataclass(frozen=True)
@@ -210,7 +210,12 @@ class Content:
     default_tags: list[str]
     templates: dict[str, str]  # template name (file stem) → prompt text
     project_context: dict[str, str]  # project name → combined context text (only projects with context)
-    identify_prompt: str  # system prompt of the classification call (contains {PROJECT_NAMES})
+    identify_prompt: str  # system prompt of the classification call (contains {PROJECT_LIST})
+
+    @property
+    def classifier_enabled(self) -> bool:
+        """True if any project has context or a description — then the classification call runs."""
+        return bool(self.project_context) or any("description" in e for e in self.projects.values())
 
 
 def _is_str_list(value) -> bool:
@@ -259,6 +264,13 @@ def _load_projects(path: Path) -> tuple[dict, list[str]]:
                 f'{name}: [projects.{project}] context must be a list of .md filenames, '
                 f'e.g. ["{project.lower()}_context.md"]'
             )
+        if "description" in entry:
+            description = entry["description"]
+            if not isinstance(description, str) or not description.strip():
+                raise ConfigError(
+                    f'{name}: [projects.{project}] description must be a non-empty string — '
+                    f'remove the line if the project has none'
+                )
 
     return projects, default_tags
 
@@ -304,8 +316,8 @@ def _load_identify_prompt(path: Path) -> str:
     if not path.is_file():
         raise ConfigError(f"{where} not found — it is part of the repository, restore it")
     text = path.read_text(encoding="utf-8")
-    if "{PROJECT_NAMES}" not in text:
-        raise ConfigError(f"{where} is missing the required marker {{PROJECT_NAMES}}")
+    if "{PROJECT_LIST}" not in text:
+        raise ConfigError(f"{where} is missing the required marker {{PROJECT_LIST}}")
     return text
 
 
@@ -388,6 +400,20 @@ def mark_processed(filepath: Path) -> None:
 def _project_names(content: Content) -> str:
     """Project keys from projects.toml + "Unknown", as offered to the AI in {PROJECT_NAMES}."""
     return ", ".join([*content.projects, RESERVED_PROJECT])
+
+
+def _project_list(content: Content) -> str:
+    """Project list for the classifier ({PROJECT_LIST}): one line per project.
+
+    "- <Name>: <description>" (whitespace collapsed, so multi-line descriptions
+    stay on one line) or "- <Name>" without description, then "- Unknown: none of the above".
+    """
+    lines = []
+    for name, entry in content.projects.items():
+        description = " ".join(entry.get("description", "").split())
+        lines.append(f"- {name}: {description}" if description else f"- {name}")
+    lines.append(f"- {RESERVED_PROJECT}: none of the above")
+    return "\n".join(lines)
 
 
 def _lookup_project(answer: str, content: Content) -> str | None:
@@ -555,8 +581,9 @@ def identify_project(parsed: dict, config: Config, content: Content) -> str:
     Returns the project key as written in projects.toml, or RESERVED_PROJECT
     ("Unknown") if the AI answered Unknown or a name that matches no project.
     """
-    system = content.identify_prompt.replace("{PROJECT_NAMES}", _project_names(content))
+    system = content.identify_prompt.replace("{PROJECT_LIST}", _project_list(content))
     response = call_ai(system, _user_message(parsed), config)
+    log.info(f"  Classifier raw answer: {response[:200]!r}")
 
     first_line = next((line for line in response.splitlines() if line.strip()), "")
     answer = first_line.strip().strip("\"'`*.").strip()
@@ -738,10 +765,10 @@ def process_meeting(transcript_file: Path, config: Config, content: Content) -> 
         f"Transcript length: {len(parsed['transcript'])} chars"
     )
 
-    # Classification call only when at least one project has context files.
+    # Classification call only when at least one project has context files or a description.
     # Must stay inside process_meeting() (a dry run never reaches it).
     project = None
-    if content.project_context:
+    if content.classifier_enabled:
         log.info(f"  Identifying project via {config.provider} ({config.model})...")
         project = identify_project(parsed, config, content)
         if project in content.project_context:
