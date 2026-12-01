@@ -22,6 +22,7 @@ pip install google-genai anthropic openai requests
 """
 
 import logging
+import os
 import re
 import sys
 import time
@@ -86,7 +87,15 @@ def setup_logging() -> None:
 # CONFIG FILE (config.toml)
 # ══════════════════════════════════════════════════════
 
-PROVIDERS = ("gemini", "claude", "openai")
+PROVIDERS = ("gemini", "claude", "openai", "bedrock")
+
+# Bedrock (EU-only by compliance requirement).
+# Inference profile ID prefixes that may route requests outside the EU, even
+# with an EU client region. NOTE: this is a blocklist — a geography prefix
+# AWS adds in the future would pass unnoticed. Add it here when that happens.
+NON_EU_MODEL_PREFIXES = ("global", "us", "us-gov", "apac", "jp", "au", "ca")
+BEDROCK_DEFAULT_MAX_TOKENS = 4096
+BEDROCK_READ_TIMEOUT_SECONDS = 300  # botocore default is 60 s — too short for long transcripts
 
 
 class ConfigError(Exception):
@@ -102,6 +111,8 @@ class Config:
     obsidian_api_key: str
     obsidian_folder: str
     template: str
+    aws_region: str | None = None  # Bedrock only
+    max_tokens: int | None = None  # Bedrock only
 
 
 def _is_unset(value) -> bool:
@@ -132,6 +143,10 @@ def load_config(path: Path = CONFIG_FILE) -> Config:
         if _is_unset(section.get(field)):
             raise ConfigError(f"{path.name}: [{provider}] {field} is empty or a placeholder")
 
+    aws_region = max_tokens = None
+    if provider == "bedrock":
+        aws_region, max_tokens = _validate_bedrock(section, path.name)
+
     obsidian = data.get("obsidian", {})
     for field in ("host", "api_key", "folder"):
         if _is_unset(obsidian.get(field)):
@@ -149,7 +164,35 @@ def load_config(path: Path = CONFIG_FILE) -> Config:
         obsidian_api_key=obsidian["api_key"].strip(),
         obsidian_folder=obsidian["folder"].strip().strip("/"),
         template=template.strip().lower(),
+        aws_region=aws_region,
+        max_tokens=max_tokens,
     )
+
+
+def _validate_bedrock(section: dict, name: str) -> tuple[str, int]:
+    """Check the [bedrock] section for the EU-only rule. Returns (region, max_tokens)."""
+    region = section.get("region")
+    if not isinstance(region, str) or not region.strip():
+        raise ConfigError(f'{name}: [bedrock] region is missing — use an EU region, e.g. "eu-central-1"')
+    region = region.strip().lower()
+    if not region.startswith("eu-"):
+        raise ConfigError(
+            f'{name}: [bedrock] region = "{region}" is outside the EU — use an EU region (eu-…), e.g. "eu-central-1"'
+        )
+
+    prefix = section["model"].strip().split(".", 1)[0].lower()
+    if prefix in NON_EU_MODEL_PREFIXES:
+        raise ConfigError(
+            f'{name}: [bedrock] model uses the "{prefix}." inference profile, which may process data '
+            f'outside the EU — use the "eu." profile ID instead'
+        )
+
+    max_tokens = section.get("max_tokens", BEDROCK_DEFAULT_MAX_TOKENS)
+    # bool is a subclass of int in Python — reject `max_tokens = true` explicitly
+    if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens <= 0:
+        raise ConfigError(f"{name}: [bedrock] max_tokens = {max_tokens!r} — must be a positive integer")
+
+    return region, max_tokens
 
 # ══════════════════════════════════════════════════════
 # CONTENT FILES (projects.toml, templates/*.md)
@@ -404,7 +447,7 @@ def build_messages(
         {PROJECT_NAMES} → project keys from projects.toml + "Unknown"
         {TITLE}         → left as-is here; replaced after H1 extraction (inject_title)
     """
-    provider_label = {"gemini": "Gemini", "claude": "Claude", "openai": "OpenAI"}
+    provider_label = {"gemini": "Gemini", "claude": "Claude", "openai": "OpenAI", "bedrock": "Bedrock"}
     ai_name = f"{provider_label[config.provider]} ({config.model})"
 
     prompt_template = content.templates[template]
@@ -469,6 +512,38 @@ def call_ai(system_prompt: str, user_message: str, config: Config) -> str:
             ],
         )
         return response.choices[0].message.content.strip()
+
+    elif config.provider == "bedrock":
+        import boto3
+        from botocore.config import Config as BotoConfig
+        # botocore reads the Bedrock API key only from this env var (no client
+        # parameter). Set it process-locally: Automator doesn't see shell env vars.
+        os.environ["AWS_BEARER_TOKEN_BEDROCK"] = config.api_key
+        client = boto3.client(
+            "bedrock-runtime",
+            region_name=config.aws_region,
+            config=BotoConfig(connect_timeout=10, read_timeout=BEDROCK_READ_TIMEOUT_SECONDS),
+        )
+        response = client.converse(
+            modelId=config.model,
+            system=[{"text": system_prompt}],
+            messages=[{"role": "user", "content": [{"text": user_message}]}],
+            inferenceConfig={"maxTokens": config.max_tokens},
+        )
+        stop_reason = response.get("stopReason")
+        if stop_reason == "max_tokens":
+            log.warning(
+                f"  Bedrock output was truncated at max_tokens = {config.max_tokens} — "
+                "raise [bedrock] max_tokens in config.toml"
+            )
+        # Join only text blocks (skip e.g. reasoningContent blocks)
+        blocks = response["output"]["message"]["content"]
+        text = "".join(block["text"] for block in blocks if "text" in block).strip()
+        if not text:
+            raise RuntimeError(
+                f"Bedrock returned no text (model: {config.model}, stopReason: {stop_reason})"
+            )
+        return text
 
     else:
         raise ValueError(f"Unknown AI provider: {config.provider}")

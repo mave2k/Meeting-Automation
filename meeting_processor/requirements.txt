@@ -5,6 +5,7 @@
 google-genai>=2.2.0           # Gemini (new SDK)
 anthropic>=0.40.0             # Claude
 openai>=1.50.0                # OpenAI / GPT
+boto3>=1.39.12                # AWS Bedrock (API-key / bearer-token auth)
 
 # Obsidian REST API
 requests>=2.32.0

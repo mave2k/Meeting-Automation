@@ -4,7 +4,7 @@
 # Only the selected provider needs a key and model; the others may stay placeholders.
 
 [ai]
-provider = "gemini"            # gemini | claude | openai
+provider = "gemini"            # gemini | claude | openai | bedrock
 
 [gemini]
 api_key = "YOUR_GEMINI_API_KEY"
@@ -17,6 +17,12 @@ model   = "claude-opus-4-5"
 [openai]
 api_key = "YOUR_OPENAI_API_KEY"
 model   = "gpt-4o"
+
+[bedrock]
+api_key = "YOUR_BEDROCK_API_KEY"   # Bedrock console → API keys → long-term key (note its expiry date)
+region  = "eu-central-1"           # Frankfurt; must be an EU region (eu-…)
+model   = "YOUR_BEDROCK_MODEL_ID"  # e.g. an eu. inference profile ID from Bedrock → Cross-region inference
+# max_tokens = 4096                # optional, default 4096; lower it if a model rejects the value
 
 [obsidian]
 host    = "https://127.0.0.1:27124"   # Local REST API plugin; self-signed cert

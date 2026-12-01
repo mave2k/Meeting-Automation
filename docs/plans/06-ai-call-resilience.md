@@ -39,8 +39,9 @@ Afterwards: an AI call never waits forever (timeout per attempt), transient fail
 | Gemini | no timeout, no retries (`retry_options=None` → single attempt) | `genai.Client(api_key=…, http_options=types.HttpOptions(timeout=AI_TIMEOUT_SECONDS * 1000, retry_options=types.HttpRetryOptions(attempts=AI_MAX_ATTEMPTS)))`. `timeout` is in **milliseconds**. The SDK retries on 408/429/500/502/503/504, `httpx.TimeoutException` and `httpx.ConnectError` with exponential backoff + jitter (1 s initial, 60 s max) and logs each retry at INFO via tenacity `before_sleep_log`. |
 | Claude | SDK default: 600 s timeout, 2 retries | `anthropic.Anthropic(api_key=…, timeout=AI_TIMEOUT_SECONDS, max_retries=AI_MAX_ATTEMPTS - 1)` |
 | OpenAI | SDK default: 600 s timeout, 2 retries | `OpenAI(api_key=…, timeout=AI_TIMEOUT_SECONDS, max_retries=AI_MAX_ATTEMPTS - 1)` |
+| Bedrock (added by plan 09) | `connect_timeout=10`, `read_timeout=BEDROCK_READ_TIMEOUT_SECONDS` (300 s); botocore default retries (boto3 1.44: `standard` mode, 3 attempts incl. the first) → worst case ≈ 15 min | `botocore.config.Config(connect_timeout=10, read_timeout=AI_TIMEOUT_SECONDS, retries={"max_attempts": AI_MAX_ATTEMPTS, "mode": "standard"})`; remove `BEDROCK_READ_TIMEOUT_SECONDS`. Standard mode retries throttling, 5xx and connection/read timeouts with backoff. |
 
-Note the difference: Gemini's `attempts` counts the first call, Anthropic/OpenAI `max_retries` does not — hence `- 1`.
+Note the difference: Gemini's `attempts` and botocore's `max_attempts` count the first call, Anthropic/OpenAI `max_retries` does not — hence `- 1`.
 
 **`processor.py`:**
 - New constants in the CONFIGURATION section, with a short comment:

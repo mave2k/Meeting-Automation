@@ -24,6 +24,7 @@ Record → Transcribe (MacWhisper) or download the transcript (Teams, Zoom) → 
 | Google Gemini | `gemini` | `[gemini]` | [aistudio.google.com](https://aistudio.google.com) |
 | Anthropic Claude | `claude` | `[claude]` | [console.anthropic.com](https://console.anthropic.com) |
 | OpenAI GPT | `openai` | `[openai]` | [platform.openai.com](https://platform.openai.com) |
+| AWS Bedrock (EU-only; Claude, Mistral, Nova, Llama, …) | `bedrock` | `[bedrock]` | AWS console — see [AWS Bedrock (EU-only)](#aws-bedrock-eu-only) |
 
 The model for each provider is set by `model` in its section.
 
@@ -171,7 +172,7 @@ pip install -e .          # installs the `meeting-processor` command (editable)
 **What these commands do**
 
 - **`.venv`** is a private toolbox for this project: its own Python plus its own libraries, isolated from the rest of your Mac. This is why Automator calls `.venv/bin/meeting-processor` instead of a system Python.
-- **`pip install -r requirements.txt`** installs the libraries the script depends on (Gemini/Claude/OpenAI SDKs, `requests`) into the toolbox.
+- **`pip install -r requirements.txt`** installs the libraries the script depends on (Gemini/Claude/OpenAI SDKs, `boto3` for AWS Bedrock, `requests`) into the toolbox.
 - **`pip install -e .`** registers this project's own code in the toolbox. It reads `pyproject.toml`, which tells pip the project name, where the code is (`src/`), where to take the dependency list from (`requirements.txt`) and which command to create (`meeting-processor`, which runs `main()` in `processor.py`). "Editable" (`-e`) means the toolbox points at your source files instead of copying them, so edits to `processor.py` take effect immediately.
 
 You only need to rerun the install commands if you recreate the `.venv`, add a library to `requirements.txt` (rerun the first), or change the entry point in `pyproject.toml` (rerun the second).
@@ -198,11 +199,12 @@ Then open `config.toml` and fill in:
 
 ```toml
 [ai]
-provider = "gemini"            # gemini | claude | openai
+provider = "gemini"            # gemini | claude | openai | bedrock
 
 [gemini]
 api_key = "your-key-here"
 model   = "gemini-2.5-flash"   # change model here if needed
+                               # for AWS Bedrock see "AWS Bedrock (EU-only)" below
 
 [obsidian]
 host    = "https://127.0.0.1:27124"
@@ -344,7 +346,10 @@ All logs are written relative to the script location in `logs/`:
 |---|---|
 | `Config error: config.toml not found` | Copy `config.example.toml` to `config.toml` in `meeting_processor/` and fill it in |
 | `Config error: … is not valid TOML` | Syntax error in `config.toml` — the message names the line; values must be in double quotes |
-| `Config error: [ai] provider = …` | `provider` must be exactly `gemini`, `claude` or `openai` |
+| `Config error: [ai] provider = …` | `provider` must be exactly `gemini`, `claude`, `openai` or `bedrock` |
+| `Config error: [bedrock] region …` | `region` is missing or not an EU region — use an `eu-…` region, e.g. `eu-central-1` (see [AWS Bedrock (EU-only)](#aws-bedrock-eu-only)) |
+| `Config error: [bedrock] model uses the "global." inference profile …` (or `us.`, `apac.`, …) | That profile may process data outside the EU — copy the model's `eu.…` inference profile ID instead |
+| `Config error: [bedrock] max_tokens = … — must be a positive integer` | Write it as a number without quotes (`max_tokens = 8192`), or remove the line to use the default 4096 |
 | `Config error: [<section>] api_key is empty or a placeholder` | Fill in that key (or `model`/`host`/`folder`, whichever is named) in `config.toml` |
 | `Config error: config.toml: [template] active is missing` | Add the `[template]` section with `active = "summary"` to `config.toml` (see `config.example.toml`) |
 | `Config error: Template '…' not found in templates/` | `[template] active` names a template that doesn't exist — the message lists the available ones; check spelling |
@@ -362,6 +367,13 @@ All logs are written relative to the script location in `logs/`:
 | `Config error: prompts/identify_project.md …` | The project identification prompt is missing or lost its `{PROJECT_NAMES}` marker — restore it with `git checkout -- prompts/identify_project.md` |
 | Wrong project identified / wrong `MOC` with context configured | The log line `Project identified: …` shows the identification call's answer (it decides the MOC, not the note call). `Classifier answer '…' matches no project` means the AI answered a name that isn't in `projects.toml`. Make the project key closer to how the project is named in meetings |
 | AI call fails with 401 / invalid API key | The key in the selected provider's section of `config.toml` is wrong or was rotated |
+| Bedrock: `AccessDeniedException` / `UnrecognizedClientException` mentioning the API key or token | The Bedrock API key in `[bedrock] api_key` is wrong, deleted or **expired** — create a new one (see [AWS Bedrock (EU-only)](#aws-bedrock-eu-only), step 3). The file is not marked as processed, so it is retried on the next run |
+| Bedrock: `AccessDeniedException … don't have access to the model` | The model isn't enabled for your account yet — open it in the Bedrock model catalog (Anthropic: submit the one-time use-case form) and check that the console region is Frankfurt |
+| Bedrock: `ValidationException … model identifier is invalid` / `ResourceNotFoundException` | Typo in `[bedrock] model`, or the model isn't offered in your `region` — copy the ID again from the console in the same region |
+| Bedrock: `ValidationException … on-demand throughput isn't supported` | The model can only be called through an inference profile — use its `eu.…` ID instead of the plain `vendor.model…` ID |
+| Bedrock: `ValidationException` mentioning `maxTokens` | The model allows fewer output tokens than `[bedrock] max_tokens` — lower it |
+| Log warning `Bedrock output was truncated at max_tokens = …` | The note was cut off — raise `[bedrock] max_tokens` in `config.toml` (e.g. `8192`) and re-run the file |
+| `Bedrock returned no text (… stopReason: …)` | The model answered without text; `stopReason` says why (e.g. `content_filtered` → the model's guardrail blocked it). Try again or use another model |
 | Nothing happens after export | Finder → right-click watch folder → Services → Folder Actions Setup → confirm action is checked |
 | `ModuleNotFoundError` | Confirm the venv is activated; re-run `pip install -r requirements.txt` |
 | Obsidian write fails (401) | `[obsidian] api_key` in `config.toml` is wrong — copy it again from Obsidian → Settings → Local REST API |
@@ -387,6 +399,61 @@ provider = "claude"   # was "gemini"
 ```
 
 Make sure `api_key` and `model` in the `[claude]` section are filled in and the SDK is installed (`pip install anthropic`). No code changes needed — the note's footer shows the configured model.
+
+---
+
+## AWS Bedrock (EU-only)
+
+Use `provider = "bedrock"` when transcripts (client data) may only be processed inside the EU. Bedrock offers models from several vendors (Anthropic Claude, Mistral, Amazon Nova, Meta Llama, …); you pick one by its Bedrock model ID, and switching models needs no code change. The script talks to all of them through the same Bedrock API (Converse).
+
+### One-time setup in the AWS console
+
+You only need your normal AWS console login — no IAM knowledge and no access keys. AWS console menu names change from time to time; if one doesn't match, look for the closest equivalent.
+
+1. **Region:** in the region selector at the top right, choose **Europe (Frankfurt)** (`eu-central-1`). Keys, model access and model IDs are shown per region, so stay in Frankfurt for all following steps.
+2. **Pick a model:** **Amazon Bedrock → Model catalog**. Open the model you want to use.
+   - Anthropic models: AWS asks once for a short use-case form before the first use.
+   - Models sold through the AWS Marketplace need a payment method on the account.
+3. **Create an API key:** **Amazon Bedrock → API keys → Generate long-term API key**.
+   - Choose an expiry (e.g. 90 or 365 days) and **put the expiry date in your calendar** — after it, every call fails with an access-denied error until you create a new key.
+   - Copy the key immediately (it is shown only once) into `[bedrock] api_key` in `config.toml`.
+   - Behind the scenes, AWS creates a dedicated IAM user (`BedrockAPIKey-…`) that may only use Bedrock. If the key leaks, delete that user or the key in the IAM console.
+   - **Never create access keys for your root user** (IAM → Security credentials → Access keys). They would give full control over your AWS account and are not needed here.
+4. **Copy the model ID:** **Amazon Bedrock → Cross-region inference** (or the model's catalog page) lists inference profiles. Copy the ID that starts with **`eu.`** (e.g. `eu.anthropic.claude-…`) into `[bedrock] model`.
+5. **Optional but recommended:** set a monthly budget alert under **Billing and Cost Management → Budgets** — Bedrock bills per token to your AWS account.
+
+Then in `config.toml`:
+
+```toml
+[ai]
+provider = "bedrock"
+
+[bedrock]
+api_key = "your-bedrock-api-key"
+region  = "eu-central-1"                  # must be an EU region (eu-…)
+model   = "eu.anthropic.claude-…"         # the eu. inference profile ID from step 4
+# max_tokens = 4096                       # optional: maximum length of the AI's answer
+```
+
+Run `pip install -r requirements.txt` once (installs `boto3`), then test with a sample transcript (see [Setup step 5](#5-test-manually)). The note's footer shows `Bedrock (<model ID>)`.
+
+`max_tokens` limits the length of the AI's answer (default 4096). If a long `mom` note is cut off, the log shows `Bedrock output was truncated …` — raise it (e.g. `8192`). If a model rejects the value, lower it.
+
+### How the EU rule is enforced
+
+The script checks two things at startup and refuses to run (`Config error: …`) if either could send data outside the EU:
+
+- **`region` must start with `eu-`.** This is where the request is sent.
+- **The model ID must not start with a non-EU geography prefix.** Model IDs come in three kinds:
+  - `eu.vendor.model…` — an EU inference profile: AWS may process the request in any of several European regions (the profile's page in the console lists them). **Use this one.**
+  - `vendor.model…` (no prefix) — processed only in your `region`. Allowed, but many newer models can't be called this way (`on-demand throughput isn't supported` → use the `eu.` ID).
+  - `global.…`, `us.…`, `apac.…`, `jp.…`, `au.…`, `ca.…`, `us-gov.…` — these profiles may route the request **outside the EU even though your `region` is in the EU**, so they are rejected.
+
+Limits of this check:
+- The prefix check is a **blocklist**. If AWS introduces a new geography prefix, it would not be rejected until it is added to `NON_EU_MODEL_PREFIXES` in `processor.py`. Use `eu.` IDs and you are on the safe side.
+- AWS's `eu-` regions include **London (`eu-west-2`) and Zurich (`eu-central-2`)**, which are in Europe but not in the EU. If your compliance rule means EU member states strictly, don't use those regions, and check the destination regions listed on the `eu.` profile's page.
+
+The API key itself stays on your Mac: it is read from `config.toml` and handed to the AWS SDK only for the running script.
 
 ---
 

@@ -23,6 +23,7 @@ Update this table when a plan is added or its status changes. To continue with a
 | [06-ai-call-resilience](06-ai-call-resilience.md) — timeout, retries, failure notification | ready | – (also covers 08's classifier call via `call_ai()`) |
 | [07-watch-folder-config](07-watch-folder-config.md) — `[watch] folder` in config.toml, `--dry-run` | ready | – (re-check `main()` if 06 is done first; dry-run must not trigger 08's classifier) |
 | [08-project-context](08-project-context.md) — context files per project, classification call before the note | done | – (interacts with 06/07, see plan) |
+| [09-bedrock-provider](09-bedrock-provider.md) — AWS Bedrock (EU-only, any model via Converse API, API key) | done | – (interacts with 06, see plan) |
 
 ## Workflow
 
