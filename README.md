@@ -497,7 +497,7 @@ model    = "anthropic.claude-sonnet-5"    # plain ID, no eu./global. prefix
 
 - **Claude only.** Mantle serves Claude through the Anthropic Messages API (`https://bedrock-mantle.<region>.api.aws/anthropic`). The script uses the `anthropic` SDK that `requirements.txt` already installs — no extra package.
 - **EU rule on Mantle:** only regions in which Claude runs *in-region only* are allowed (`MANTLE_EU_IN_REGION` in `processor.py`, currently Ireland and Stockholm). In other EU regions (e.g. Frankfurt) Mantle can only route Claude through geographic or global routing, which isn't documented precisely enough to guarantee EU-only processing. This is an allowlist: a region AWS adds later stays blocked until it is added.
-- **Model IDs** are plain, e.g. `anthropic.claude-sonnet-5`, `anthropic.claude-opus-5`. Some models have extra access criteria on Mantle (check the model's page in the Bedrock console); Sonnet 5 is open to all Bedrock customers.
+- **Model IDs** are plain, e.g. `anthropic.claude-sonnet-5`, `anthropic.claude-opus-5`. Not every model is served in every region: in `eu-west-1`, `anthropic.claude-sonnet-5` works, `anthropic.claude-sonnet-5-5` answered `404 … does not exist` (Dec 2026). Some models also have extra access criteria (check the model's page in the Bedrock console).
 - The key goes only to AWS; `ANTHROPIC_API_KEY` from your environment is never used for Mantle.
 
 ---

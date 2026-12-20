@@ -1,6 +1,6 @@
 # Feature: Bedrock Mantle endpoint (Claude via the Anthropic Messages API)
 
-Status: in progress
+Status: done
 
 Planned against: commit `af6d69e`
 Depends on: 09-bedrock-provider
@@ -35,7 +35,7 @@ Since the redesigned Bedrock console (June 2026), the console's API-key flow cre
 - [x] 1. Config: `endpoint` key, Mantle EU allowlist, model-prefix check, endpoint-specific `max_tokens` default, `Config.bedrock_endpoint`.
 - [x] 2. `call_ai()`: Mantle branch via `anthropic.Anthropic(base_url=…)`; extract `_claude_messages()` and use it for the Claude branch too.
 - [x] 3. Docs: `config.example.toml` (commented `endpoint` line), README (Bedrock section: which key type goes with which endpoint, Mantle setup, troubleshooting rows), `CLAUDE.md` (validation + `call_ai`), plan index.
-- [ ] 4. Live test with a Mantle key in `eu-west-1` (see "How to test"), then set Status to `done`.
+- [x] 4. Live test with a Mantle key in `eu-west-1` (see "How to test"), then set Status to `done`. Result (2026-12-20): `anthropic.claude-sonnet-5` → full `summary` note; `anthropic.claude-sonnet-5-5` → `404 not_found_error … does not exist` in `eu-west-1`.
 
 ## Acceptance criteria
 - Without `endpoint`, behaviour is exactly as before (plan 09).
@@ -49,4 +49,4 @@ Since the redesigned Bedrock console (June 2026), the console's API-key flow cre
 
 ## Open questions
 - Whether Anthropic's "in-region only" list for Mantle grows (e.g. Frankfurt). Then extend `MANTLE_EU_IN_REGION`.
-- Model access on Mantle differs per model (e.g. Sonnet 5.5 has extra access criteria; Sonnet 5 is open to all Bedrock customers).
+- Model availability on Mantle differs per model and region: in `eu-west-1` Sonnet 5 works, Sonnet 5.5 returned `does not exist` (Dec 2026). Re-check when newer models reach the in-region EU endpoints.
