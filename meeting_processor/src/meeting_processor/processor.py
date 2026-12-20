@@ -97,6 +97,18 @@ NON_EU_MODEL_PREFIXES = ("global", "us", "us-gov", "apac", "jp", "au", "ca")
 BEDROCK_DEFAULT_MAX_TOKENS = 4096
 BEDROCK_READ_TIMEOUT_SECONDS = 300  # botocore default is 60 s — too short for long transcripts
 
+# Bedrock endpoints: "runtime" = bedrock-runtime (Converse API, any vendor),
+# "mantle" = bedrock-mantle (Anthropic Messages API, Claude only; the endpoint
+# the Bedrock console's API-key flow targets since mid-2026).
+BEDROCK_ENDPOINTS = ("runtime", "mantle")
+# Mantle: only EU regions that serve Claude "in-region only" are allowed. In
+# other EU regions a plain model ID may be routed through a global or
+# geographic profile, i.e. possibly outside the EU. Allowlist, not blocklist.
+MANTLE_EU_IN_REGION = ("eu-west-1", "eu-north-1")  # Ireland, Stockholm
+MANTLE_MODEL_PREFIX = "anthropic"  # Messages API on Mantle serves Claude only
+MANTLE_DEFAULT_MAX_TOKENS = 16000  # same as CLAUDE_MAX_TOKENS: thinking counts toward it
+MANTLE_TIMEOUT_SECONDS = 300.0
+
 
 class ConfigError(Exception):
     """Invalid or missing config.toml — message is shown to the user as-is."""
@@ -113,6 +125,7 @@ class Config:
     template: str
     aws_region: str | None = None  # Bedrock only
     max_tokens: int | None = None  # Bedrock only
+    bedrock_endpoint: str | None = None  # Bedrock only: "runtime" | "mantle"
 
 
 def _is_unset(value) -> bool:
@@ -143,9 +156,9 @@ def load_config(path: Path = CONFIG_FILE) -> Config:
         if _is_unset(section.get(field)):
             raise ConfigError(f"{path.name}: [{provider}] {field} is empty or a placeholder")
 
-    aws_region = max_tokens = None
+    aws_region = max_tokens = bedrock_endpoint = None
     if provider == "bedrock":
-        aws_region, max_tokens = _validate_bedrock(section, path.name)
+        aws_region, max_tokens, bedrock_endpoint = _validate_bedrock(section, path.name)
 
     obsidian = data.get("obsidian", {})
     for field in ("host", "api_key", "folder"):
@@ -166,11 +179,18 @@ def load_config(path: Path = CONFIG_FILE) -> Config:
         template=template.strip().lower(),
         aws_region=aws_region,
         max_tokens=max_tokens,
+        bedrock_endpoint=bedrock_endpoint,
     )
 
 
-def _validate_bedrock(section: dict, name: str) -> tuple[str, int]:
-    """Check the [bedrock] section for the EU-only rule. Returns (region, max_tokens)."""
+def _validate_bedrock(section: dict, name: str) -> tuple[str, int, str]:
+    """Check the [bedrock] section for the EU-only rule. Returns (region, max_tokens, endpoint)."""
+    endpoint = section.get("endpoint", "runtime")
+    if endpoint not in BEDROCK_ENDPOINTS:
+        raise ConfigError(
+            f'{name}: [bedrock] endpoint = {endpoint!r} — must be one of {", ".join(BEDROCK_ENDPOINTS)}'
+        )
+
     region = section.get("region")
     if not isinstance(region, str) or not region.strip():
         raise ConfigError(f'{name}: [bedrock] region is missing — use an EU region, e.g. "eu-central-1"')
@@ -182,17 +202,34 @@ def _validate_bedrock(section: dict, name: str) -> tuple[str, int]:
 
     prefix = section["model"].strip().split(".", 1)[0].lower()
     if prefix in NON_EU_MODEL_PREFIXES:
+        fix = (
+            'use the plain model ID, e.g. "anthropic.claude-sonnet-5"' if endpoint == "mantle"
+            else 'use the "eu." profile ID instead'
+        )
         raise ConfigError(
             f'{name}: [bedrock] model uses the "{prefix}." inference profile, which may process data '
-            f'outside the EU — use the "eu." profile ID instead'
+            f'outside the EU — {fix}'
         )
 
-    max_tokens = section.get("max_tokens", BEDROCK_DEFAULT_MAX_TOKENS)
+    if endpoint == "mantle":
+        if region not in MANTLE_EU_IN_REGION:
+            raise ConfigError(
+                f'{name}: [bedrock] endpoint = "mantle" needs an EU region that serves Claude in-region only '
+                f'({", ".join(MANTLE_EU_IN_REGION)}) — region = "{region}" may route requests outside the EU'
+            )
+        if prefix != MANTLE_MODEL_PREFIX:
+            raise ConfigError(
+                f'{name}: [bedrock] endpoint = "mantle" serves Claude only and takes the plain model ID '
+                f'without a geography prefix, e.g. "anthropic.claude-sonnet-5" — got "{section["model"].strip()}"'
+            )
+
+    default_max_tokens = MANTLE_DEFAULT_MAX_TOKENS if endpoint == "mantle" else BEDROCK_DEFAULT_MAX_TOKENS
+    max_tokens = section.get("max_tokens", default_max_tokens)
     # bool is a subclass of int in Python — reject `max_tokens = true` explicitly
     if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens <= 0:
         raise ConfigError(f"{name}: [bedrock] max_tokens = {max_tokens!r} — must be a positive integer")
 
-    return region, max_tokens
+    return region, max_tokens, endpoint
 
 # ══════════════════════════════════════════════════════
 # CONTENT FILES (projects.toml, templates/*.md)
@@ -488,6 +525,24 @@ def build_messages(
     return system, _user_message(parsed, context)
 
 
+def _claude_messages(client, system_prompt: str, user_message: str, model: str, max_tokens: int, label: str) -> str:
+    """One Anthropic Messages API call (Claude API or Bedrock Mantle); returns the joined text."""
+    message = client.messages.create(
+        model=model,
+        max_tokens=max_tokens,
+        system=system_prompt,
+        messages=[{"role": "user", "content": user_message}],
+    )
+    if message.stop_reason == "max_tokens":
+        log.warning(f"  {label} output was truncated at max_tokens = {max_tokens} (model: {model})")
+    # Newer models think by default: content may start with thinking blocks.
+    # Join only text blocks.
+    text = "".join(block.text for block in message.content if block.type == "text").strip()
+    if not text:
+        raise RuntimeError(f"{label} returned no text (model: {model}, stop_reason: {message.stop_reason})")
+    return text
+
+
 def call_ai(system_prompt: str, user_message: str, config: Config) -> str:
     """Dispatch to the configured AI provider."""
     if config.provider == "gemini":
@@ -506,26 +561,7 @@ def call_ai(system_prompt: str, user_message: str, config: Config) -> str:
     elif config.provider == "claude":
         import anthropic
         client = anthropic.Anthropic(api_key=config.api_key)
-        message = client.messages.create(
-            model=config.model,
-            max_tokens=CLAUDE_MAX_TOKENS,
-            system=system_prompt,
-            messages=[{"role": "user", "content": user_message}],
-        )
-        if message.stop_reason == "max_tokens":
-            log.warning(
-                f"  Claude output was truncated at max_tokens = {CLAUDE_MAX_TOKENS} "
-                f"(model: {config.model})"
-            )
-        # Newer models think by default: content may start with thinking blocks.
-        # Join only text blocks.
-        text = "".join(block.text for block in message.content if block.type == "text").strip()
-        if not text:
-            raise RuntimeError(
-                f"Claude returned no text (model: {config.model}, "
-                f"stop_reason: {message.stop_reason})"
-            )
-        return text
+        return _claude_messages(client, system_prompt, user_message, config.model, CLAUDE_MAX_TOKENS, "Claude")
 
     elif config.provider == "openai":
         from openai import OpenAI
@@ -538,6 +574,19 @@ def call_ai(system_prompt: str, user_message: str, config: Config) -> str:
             ],
         )
         return response.choices[0].message.content.strip()
+
+    elif config.provider == "bedrock" and config.bedrock_endpoint == "mantle":
+        import anthropic
+        # bedrock-mantle speaks the Anthropic Messages API; the Bedrock API key is
+        # passed explicitly (never read from ANTHROPIC_API_KEY or the environment).
+        client = anthropic.Anthropic(
+            api_key=config.api_key,
+            base_url=f"https://bedrock-mantle.{config.aws_region}.api.aws/anthropic",
+            timeout=MANTLE_TIMEOUT_SECONDS,
+        )
+        return _claude_messages(
+            client, system_prompt, user_message, config.model, config.max_tokens, "Bedrock Mantle"
+        )
 
     elif config.provider == "bedrock":
         import boto3

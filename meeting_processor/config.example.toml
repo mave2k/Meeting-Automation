@@ -22,7 +22,11 @@ model   = "gpt-4o"
 api_key = "YOUR_BEDROCK_API_KEY"   # Bedrock console → API keys → long-term key (note its expiry date)
 region  = "eu-central-1"           # Frankfurt; must be an EU region (eu-…)
 model   = "YOUR_BEDROCK_MODEL_ID"  # e.g. an eu. inference profile ID from Bedrock → Cross-region inference
-# max_tokens = 4096                # optional, default 4096; lower it if a model rejects the value
+# max_tokens = 4096                # optional, default 4096 (mantle: 16000); lower it if a model rejects the value
+# endpoint = "runtime"             # optional: "runtime" (default, Converse API, any vendor) or
+#                                  # "mantle" (Claude via the Anthropic Messages API; the console's newer
+#                                  # API keys are Mantle keys). Mantle needs region = "eu-west-1" (Ireland)
+#                                  # or "eu-north-1" (Stockholm) and a plain ID like "anthropic.claude-sonnet-5"
 
 [obsidian]
 host    = "https://127.0.0.1:27124"   # Local REST API plugin; self-signed cert

@@ -397,6 +397,9 @@ All logs are written relative to the script location in `logs/`:
 | Bedrock: `ValidationException … on-demand throughput isn't supported` | The model can only be called through an inference profile — use its `eu.…` ID instead of the plain `vendor.model…` ID |
 | Bedrock: `ValidationException` mentioning `maxTokens` | The model allows fewer output tokens than `[bedrock] max_tokens` — lower it |
 | Log warning `Bedrock output was truncated at max_tokens = …` | The note was cut off — raise `[bedrock] max_tokens` in `config.toml` (e.g. `8192`) and re-run the file |
+| Bedrock: `AccessDeniedException … Authentication failed: Please make sure your API Key is valid` although the key is active | The key may be a **Mantle** key (IAM user `MantleApiKey-…`, the default of the Bedrock console since mid-2026). Those don't work with `bedrock-runtime` — set `endpoint = "mantle"` (see [Bedrock Mantle endpoint](#bedrock-mantle-endpoint-claude-only)) |
+| Mantle: `AuthenticationError 401 … security token … is invalid` | The key in `[bedrock] api_key` is wrong, deleted or expired, or the IAM user lacks `bedrock-mantle:` permissions (e.g. a `BedrockAPIKey-…` key from the legacy console is meant for `endpoint = "runtime"`) |
+| `Config error: [bedrock] endpoint = "mantle" needs an EU region …` | Mantle is only allowed in `eu-west-1` (Ireland) or `eu-north-1` (Stockholm) — see [Bedrock Mantle endpoint](#bedrock-mantle-endpoint-claude-only) |
 | `Bedrock returned no text (… stopReason: …)` | The model answered without text; `stopReason` says why (e.g. `content_filtered` → the model's guardrail blocked it). Try again or use another model |
 | Nothing happens after export | Finder → right-click watch folder → Services → Folder Actions Setup → confirm action is checked |
 | `ModuleNotFoundError` | Confirm the venv is activated; re-run `pip install -r requirements.txt` |
@@ -478,6 +481,24 @@ Limits of this check:
 - AWS's `eu-` regions include **London (`eu-west-2`) and Zurich (`eu-central-2`)**, which are in Europe but not in the EU. If your compliance rule means EU member states strictly, don't use those regions, and check the destination regions listed on the `eu.` profile's page.
 
 The API key itself stays on your Mac: it is read from `config.toml` and handed to the AWS SDK only for the running script.
+
+### Bedrock Mantle endpoint (Claude only)
+
+Since mid-2026 the Bedrock console's **API keys** page creates keys for the newer `bedrock-mantle` endpoint by default (the IAM user behind them is named `MantleApiKey-…`). The default setup above uses `bedrock-runtime` and needs a `BedrockAPIKey-…` key; a Mantle key is rejected there with `Authentication failed`. To use a Mantle key, add `endpoint = "mantle"`:
+
+```toml
+[bedrock]
+api_key  = "your-mantle-api-key"
+endpoint = "mantle"
+region   = "eu-west-1"                    # Ireland, or "eu-north-1" (Stockholm)
+model    = "anthropic.claude-sonnet-5"    # plain ID, no eu./global. prefix
+# max_tokens = 16000                      # optional, default 16000 on Mantle
+```
+
+- **Claude only.** Mantle serves Claude through the Anthropic Messages API (`https://bedrock-mantle.<region>.api.aws/anthropic`). The script uses the `anthropic` SDK that `requirements.txt` already installs — no extra package.
+- **EU rule on Mantle:** only regions in which Claude runs *in-region only* are allowed (`MANTLE_EU_IN_REGION` in `processor.py`, currently Ireland and Stockholm). In other EU regions (e.g. Frankfurt) Mantle can only route Claude through geographic or global routing, which isn't documented precisely enough to guarantee EU-only processing. This is an allowlist: a region AWS adds later stays blocked until it is added.
+- **Model IDs** are plain, e.g. `anthropic.claude-sonnet-5`, `anthropic.claude-opus-5`. Some models have extra access criteria on Mantle (check the model's page in the Bedrock console); Sonnet 5 is open to all Bedrock customers.
+- The key goes only to AWS; `ANTHROPIC_API_KEY` from your environment is never used for Mantle.
 
 ---
 
